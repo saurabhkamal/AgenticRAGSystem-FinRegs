@@ -37,6 +37,9 @@ def main():
         elapsed = time.perf_counter() - start    # how long this one question took
 
         print(f"\nRoute: {result['route']}")  # Prints the routing decision the agent made for this question - retieve or direct
+        if result['search_query']:
+            print(f"Search query: {result['search_query']}")
+            # the standalone query route() wrote for the Qdrant search (only set when retrieving)
         print(f"\nAnswer:\n{result['answer']}")
 
         if result['citations']:

@@ -57,7 +57,11 @@ class VectorStore:
             if on_progress:
                 on_progress(batch_num, total_batches)
 
-    
+    def delete_collection(self):
+        # removes the whole collection (all stored chunks); used by `python -m rag.ingest --reset`
+        if _client.collection_exists(_COLLECTION):
+            _client.delete_collection(_COLLECTION)
+
     def query(self, vector: list[float], top_k: int=5) -> list[dict]:
         # find the top_k chunks in Qdrant most similar to the given vector
         results = _client.query_points(collection_name=_COLLECTION, query=vector, limit=top_k)

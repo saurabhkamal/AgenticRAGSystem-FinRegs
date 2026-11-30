@@ -13,6 +13,8 @@ from pydantic import BaseModel
 
 from graph.graph import run as run_graph
 from rag.chat_model import get_token_count, reset_token_count
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
 
@@ -74,3 +76,7 @@ def chat(payload: ChatRequest):
         "tokens": get_token_count(),
         "time": round(elapsed, 2),
     }
+
+FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+if FRONTEND_DIST.is_dir():
+    app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")

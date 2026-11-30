@@ -15,6 +15,9 @@ class GraphState(TypedDict):
                                          # the route and generate nodes can read this to understand follow-up questions
 
     route: str                 # the agent's decision on this question: "retrieve" or "direct"
+    search_query: str          # standalone version of the question used for the Qdrant search,
+                               # written by route() so follow-ups like "which of those..." resolve;
+                               # empty when route is "direct"
     documents: list[dict]      # chunks pulled from Qdrant, only filled in when route in "retrieve"
     citations: list[str]       # one formatted citation string per document used in the answer
                                # empty when route is "direct", since a direct answer uses no sources

@@ -38,6 +38,7 @@ def run(question: str, conversation_history: list[dict]) -> GraphState:
         "question": question,
         "conversation_history": conversation_history,   # history comes in from main.py, so this run can see earlier turns
         "route": "",
+        "search_query": "",
         "documents":[],
         "citations":[],
         "answer": "",

@@ -43,6 +43,8 @@ def run_all():
 
         print(f"\n[{i}] Question: {question}")
         print(f"Route: {result['route']}")
+        if result["search_query"]:
+            print(f"Search query: {result['search_query']}")
         print(f"Answer: {result['answer']}")
 
         if result["citations"]:

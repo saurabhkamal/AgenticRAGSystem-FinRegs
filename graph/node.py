@@ -9,7 +9,9 @@ from rag.vector_store import VectorStore  # runs the similarity search against t
 from rag.chat_model import EuriChatModel
 from graph.state import GraphState
 
-TOP_K = 5   # how many chunks to pull back per retrieval
+TOP_K = 8   # how many chunks to pull back per retrieval
+            # 8 rather than 5: long lists (e.g. the 24 PFMI principles) span several pages,
+            # and 5 chunks often covered only the first part of them
 
 with open("data/manifest.json") as f:
     MANIFEST = json.load(f)      # Loaded once when this file is imported, not on every call, used only for citations
@@ -23,12 +25,33 @@ with open("data/manifest.json") as f:
 ROUTE_SYSTEM_PROMPT = (
     "You decide how to answer a question in a chat about payment industry and financial " \
     "regulation topics. The document database covers: cross-border payments, payment methods, " \
-    "e-money regulation, PCI DSS card security, and financial market infrastructure principles. " \
-    "Reply with ONLY one word: " \
-    "'retrieve' if answering well needs a lookup in that document database, " \
-    "'direct' if the question is general knowledge, small talk, or answerable from the " \
-    "conversation so far without new documents."
+    "e-money regulation, PCI DSS card security, and financial market infrastructure principles.\n\n" \
+    "Reply in exactly one of these two formats, and nothing else:\n" \
+    "direct\n" \
+    "retrieve: <standalone search query>\n\n" \
+    "Choose 'retrieve' if answering well needs a lookup in that document database. This includes " \
+    "follow-up questions that ask for a detail the earlier answers did not already state "
+    "(for example a specific principle, requirement, or definition that was not covered). " \
+    "Choose 'direct' if the question is general knowledge, small talk, or fully answered by what " \
+    "the earlier answers already say.\n\n" \
+    "For 'retrieve', the search query must make sense on its own: replace words like 'those', " \
+    "'it', or 'that' with what they refer to in the conversation."
 )
+
+def _parse_route(reply: str, question: str) -> tuple[str, str]:
+    # turns the router's reply into (route, search_query)
+    # e.g. "retrieve: Which PFMI principle covers operational risk?" -> ("retrieve", "Which PFMI ...")
+    text = reply.strip()
+    if text.lower() == "direct":
+        return "direct", ""
+    if text.lower().startswith("retrieve"):
+        query = text[len("retrieve"):].lstrip(" :").strip()
+        return "retrieve", query or question
+        # no query given -> search with the original question
+    # fall back to "retrieve" on an unexpected reply because if it skips when it actually needed
+    # the documents → the answer could be wrong or made up, since the model is now guessing from
+    # general knowledge on a question about specific regulatory PDFs.
+    return "retrieve", question
 
 def _format_history(history: list[dict]) -> str:
     # turns the list of past into plain text the chat model can read
@@ -43,12 +66,9 @@ def route(state: GraphState) -> GraphState:
     user_prompt = f"Conversation so far: \n{history_text}\n\nNew question: {state['question']}"
 
     chat_model = EuriChatModel()
-    reply = chat_model(ROUTE_SYSTEM_PROMPT, user_prompt).strip().lower()
+    reply = chat_model(ROUTE_SYSTEM_PROMPT, user_prompt)
 
-    # fall back to "retrieve" on an unexpected reply because if it skips when it actually needed 
-    # the documents → the answer could be wrong or made up, since the model is now guessing from 
-    # general knowledge on a question about specific regulatory PDFs. 
-    state["route"] = reply if reply in ("retrieve", "direct") else "retrieve"
+    state["route"], state["search_query"] = _parse_route(reply, state["question"])
     return state
 
 
@@ -60,8 +80,10 @@ def route(state: GraphState) -> GraphState:
 def retrieve(state: GraphState) -> GraphState:
     embedder = EuriEmbedder()    # Creates the embedder which turns the text into a vector (a list of numbers), 
                                  # Qdrant compares the vector to find similar text
-    vector = embedder([state["question"]])[0]
-    # only embedding one question, so it is wrapped in a list then [0] pulls out that single vector
+    vector = embedder([state["search_query"] or state["question"]])[0]
+    # embeds the router's standalone search query (so a follow-up like "which of those..." searches
+    # for what "those" means), falling back to the raw question
+    # only embedding one text, so it is wrapped in a list then [0] pulls out that single vector
 
     store = VectorStore()    # creates the connection to Qdrant, where all the document chunks were saved during ingestion
     state["documents"] = store.query(vector=vector, top_k=TOP_K)
@@ -110,7 +132,10 @@ def _build_citations(documents: list[dict]) -> list[str]:
                                                              # if not found, fall back to the raw filename itself
                                                              # so a citation is still produced instead of crashing
         
-        citations.append(f"{title}, p.{doc['page']}")    # builds the final citation text, and adds it to the list
+        citation = f"{title}, p.{doc['page']}"    # builds the final citation text
+        if citation not in citations:
+            citations.append(citation)
+            # two chunks from the same page would give the same citation; list each page once
     return citations
 
 # final node: writes the answer, behaving differently depending on route()'s decision
