@@ -48,7 +48,8 @@ the **full web UI** (all Setup steps) — both exercise the exact same agent.
 
 The web app can also run as **a single Docker container** (Setup 7.6): the React UI is
 built ahead of time and served by FastAPI itself, so the website and the API share one
-address (`http://localhost:8000`), and nothing but Docker needs to be installed.
+address (`http://localhost:8000`), and nothing but Docker needs to be installed. With
+**Docker Compose** (Setup 7.7), building and running it is a single command.
 
 ## 3. What the agent actually does
 
@@ -89,7 +90,7 @@ flowchart TB
         EMBED_ING --> UPSERT["Upsert with stable ids<br/>{id, vector, text, source, page}"]
     end
 
-    subgraph BUILD["BUILD — docker build -t meridianai ."]
+    subgraph BUILD["BUILD — docker build  (or docker compose up --build)"]
         direction TB
         STAGE1["Stage 1: node:22-slim<br/>npm ci + npm run build<br/>→ frontend/dist"]
         STAGE2["Stage 2: python:3.12-slim<br/>pip install requirements<br/>+ api/ graph/ rag/ + frontend/dist"]
@@ -118,7 +119,7 @@ flowchart TB
     UPSERT --> QDRANT[("Qdrant Cloud<br/>vector database")]
     LLM[("LLM + embedding API<br/>(OpenAI-compatible)")]
 
-    STAGE2 -->|"docker run"| CONTAINER
+    STAGE2 -->|"docker run / docker compose up"| CONTAINER
     ENV -.-> CONTAINER
     BROWSER -->|"website + API calls"| API
     RETRIEVE -.-> QDRANT
@@ -139,6 +140,7 @@ How to read it:
   embedded chunks.
 - **BUILD** — `docker build` uses Node only to compile the React UI into static files,
   then copies just those files into a slim Python image together with the backend code.
+  `docker compose up --build` does the same, using the same `Dockerfile`.
 - **DOCKER CONTAINER** — one process (FastAPI) serves both the website (`GET /`) and the
   agent's API (`POST /api/chat`) on port 8000. Your API keys come from `.env` when the
   container starts.
@@ -199,6 +201,7 @@ AgRAGSystem/
 ├── images/                     Screenshots + graph diagram used in this README
 ├── main.py                     Interactive CLI entry point (no UI needed)
 ├── Dockerfile                  Two-stage build: Node builds the UI, Python runs the app
+├── docker-compose.yaml         Run settings (port, .env, name, restart) for docker compose
 ├── .dockerignore               Files kept out of the Docker build (.env, .venv, node_modules…)
 ├── requirements.txt
 ├── .env.example
@@ -218,7 +221,8 @@ AgRAGSystem/
 - An API key for an OpenAI-compatible chat + embedding endpoint — any OpenAI-compatible
   provider or router works; put its base URL in `EURI_BASE_URL`
 - Optional: [Docker Desktop](https://www.docker.com/products/docker-desktop/), to run the
-  web app as a container (7.6) — then Python and Node are only needed for ingestion
+  web app as a container (7.6, or 7.7 with Docker Compose, which is included in Docker
+  Desktop) — then Python and Node are only needed for ingestion
 
 ### 7.1 Clone and configure
 
@@ -405,6 +409,115 @@ of the build, so API keys never end up inside the image.
 | `Conflict. The container name "/meridianai-app" is already in use` | `docker run` used when the container already exists | `docker start meridianai-app`, or `docker rm -f` it first |
 | "Failed to fetch" on the login page in **local dev** (7.4 B) | Vite moved to port 5174 because 5173 was taken; the API only allows 5173 | Free port 5173 and restart `npm run dev` |
 
+### 7.7 Run with Docker Compose
+
+Docker Compose does the same as 7.6, but the run settings live in a file —
+`docker-compose.yaml` — instead of being typed as flags every time. The `Dockerfile` is
+unchanged: it still describes **how to build** the image, while `docker-compose.yaml`
+describes **how to run** it.
+
+```yaml
+services:
+  app:
+    build: .
+    image: meridianai
+    container_name: meridianai-app
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    restart: unless-stopped
+```
+
+| Line | Meaning | Same as (7.6) |
+|---|---|---|
+| `services:` | The containers this app needs (here: one) | — |
+| `app:` | The service's name inside Compose, used in commands like `docker compose logs app` | — |
+| `build: .` | Build the image from the `Dockerfile` in this folder | the `.` in `docker build -t meridianai .` |
+| `image: meridianai` | Name of the built image | `-t meridianai` |
+| `container_name: meridianai-app` | Name of the container | `--name meridianai-app` |
+| `ports: - "8000:8000"` | Port mapping, PC port : container port | `-p 8000:8000` |
+| `env_file: - .env` | Pass the keys from `.env` into the container | `--env-file .env` |
+| `restart: unless-stopped` | Start the app again automatically if it crashes or Docker restarts — unless you stopped it yourself | `--restart unless-stopped` |
+
+YAML is strict about indentation: use spaces, never tabs.
+
+> If a container named `meridianai-app` already exists from 7.6, remove it first with
+> `docker rm -f meridianai-app` — Compose can't reuse a container it didn't create.
+
+**1. Check the file**
+
+```bash
+docker compose config --quiet
+```
+
+Prints nothing if the file is valid, or an error if not. (Without `--quiet` it prints
+the full resolved settings — **including your real keys from `.env`**, so don't run it
+while recording or screen-sharing.)
+
+**2. Build and start**
+
+```bash
+docker compose up -d --build
+```
+
+Builds the image from the `Dockerfile` (fast after the first time, thanks to Docker's
+cache), then creates and starts the container in the background. Compose also creates a
+small private network for the project (e.g. `agragsystem_default`), which matters only
+once there are several containers that need to talk to each other.
+
+**3. Check it and open the browser**
+
+```bash
+docker compose ps
+docker compose logs app
+```
+
+`ps` should show `meridianai-app` as **Up** on `0.0.0.0:8000->8000`; the logs should end
+with `Uvicorn running on http://0.0.0.0:8000`. Then open `http://localhost:8000`.
+
+**4. Stop, start, remove**
+
+```bash
+docker compose stop       # stop the container — kept, not deleted
+docker compose start      # start it again, same settings
+docker compose restart    # stop + start in one step
+docker compose down       # stop AND remove the container and network (image is kept)
+```
+
+#### When to use which command
+
+| Situation | Plain Docker (7.6) | Docker Compose (7.7) |
+|---|---|---|
+| First time: build and start | `docker build -t meridianai .` then `docker run -d --name meridianai-app -p 8000:8000 --env-file .env meridianai` | `docker compose up -d --build` |
+| Is it running? | `docker ps` (`docker ps -a` includes stopped) | `docker compose ps` (`-a` includes stopped) |
+| See the app's output / errors | `docker logs meridianai-app` (`-f` to follow live) | `docker compose logs app` (`-f` to follow live) |
+| Pause it for now, resume later | `docker stop` … then `docker start meridianai-app` | `docker compose stop` … then `docker compose start` |
+| Quick restart (e.g. it got stuck) | `docker restart meridianai-app` | `docker compose restart` |
+| You changed **code** (or the `Dockerfile`) | `docker build -t meridianai .` + `docker rm -f meridianai-app` + `docker run …` | `docker compose up -d --build` |
+| You changed **`.env`** | `docker rm -f meridianai-app` + `docker run …` | `docker compose up -d` (Compose sees the new settings and re-creates the container) |
+| You changed **`docker-compose.yaml`** | — | `docker compose up -d` |
+| Done for good: remove the container | `docker rm -f meridianai-app` | `docker compose down` |
+| Also remove the image | `docker rmi meridianai` | `docker compose down --rmi all` |
+
+Two rules worth remembering:
+
+- **`restart` never picks up changes.** It restarts the existing container with its
+  original settings. After changing `.env`, code, or the compose file, use
+  `docker compose up -d` (adding `--build` if code changed).
+- **Pick one way and stick to it.** Use either plain `docker run` (7.6) or Compose (7.7)
+  for this container, not both — they would fight over the name `meridianai-app` and
+  port 8000.
+
+#### Compose troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `Conflict. The container name "/meridianai-app" is already in use` | The container was created earlier with `docker run` (7.6) | `docker rm -f meridianai-app`, then `docker compose up -d` |
+| `yaml: line N: found character that cannot start any token` | A tab, or wrong indentation, in `docker-compose.yaml` | Indent with spaces only, aligned as shown above |
+| `no configuration file provided: not found` | Command run outside the project root | `cd` to the folder containing `docker-compose.yaml` |
+| `.env` changes don't take effect | `docker compose restart` was used | `docker compose up -d` |
+
 ## 8. Tech stack
 
 | Layer | Tech |
@@ -415,7 +528,7 @@ of the build, so API keys never end up inside the image.
 | PDF parsing | pdfplumber |
 | Backend API | FastAPI |
 | Frontend | React, Vite, Tailwind CSS |
-| Containerization | Docker (multi-stage build: Node 22 → Python 3.12) |
+| Containerization | Docker (multi-stage build: Node 22 → Python 3.12), Docker Compose |
 
 ## 9. Notes for anyone extending this
 
